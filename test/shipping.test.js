@@ -3,32 +3,39 @@ const assert = require("node:assert/strict");
 const express = require("express");
 const jwt = require("jsonwebtoken");
 
-// Override config before importing the app
+// Override config before importing app/services
 const config = require("../src/config");
 config.jwtSecret = "test-secret-key-that-is-at-least-32-chars-long!";
 config.allowedOrigins = ["http://localhost:5173"];
 
 const { initDatabase } = require("../src/db");
 const { createShippingRepository } = require("../src/shippingRepository");
+const { createShipmentService } = require("../src/shipmentService");
+const { handleShipmentMessage } = require("../src/rabbitmqConsumer");
 const { createApp } = require("../src/app");
 
 const USER_ID = "user-1";
-const AUTH_HEADER = `Bearer ${jwt.sign({ id: USER_ID, role: "CUSTOMER" }, config.jwtSecret)}`;
+const AUTH_HEADER = `Bearer ${jwt.sign({ sub: USER_ID, role: "CUSTOMER" }, config.jwtSecret)}`;
+const SILENT_LOGGER = { log: () => {}, warn: () => {}, error: () => {} };
 
 async function setup() {
-    // 1. Mock Orders Service
     const mockOrdersApp = express();
     mockOrdersApp.use(express.json());
-    
-    let mockOrder = { 
-        id: "order-123", 
-        userId: USER_ID, 
-        status: "PAID", 
-        customer: { name: "Demo", address: "123 St", city: "Casa" } 
+
+    let mockOrder = {
+        id: "order-123",
+        userId: USER_ID,
+        status: "PAID",
+        customer: { name: "Demo", address: "123 St", city: "Casa" }
     };
     let patchedStatuses = [];
 
-    mockOrdersApp.get("/api/orders/:id", (req, res) => res.json(mockOrder));
+    mockOrdersApp.get("/api/orders/:id", (req, res) => {
+        if (!mockOrder || req.params.id !== mockOrder.id) {
+            return res.status(404).json({ message: "Order not found." });
+        }
+        res.json(mockOrder);
+    });
     mockOrdersApp.patch("/api/orders/:id/status", (req, res) => {
         patchedStatuses.push(req.body.status);
         res.json({ success: true });
@@ -37,13 +44,13 @@ async function setup() {
     const ordersServer = mockOrdersApp.listen(0);
     config.ordersUrl = `http://127.0.0.1:${ordersServer.address().port}`;
 
-    // 2. Shipping Service
     const db = initDatabase(":memory:");
     await db.initDb();
     const repo = createShippingRepository(db);
-    const app = createApp({ repo });
+    const shipmentService = createShipmentService({ repo });
+    const app = createApp({ repo, shipmentService });
     const server = app.listen(0);
-    
+
     const baseUrl = `http://127.0.0.1:${server.address().port}`;
 
     const http = async (method, path, body, headers = {}) => {
@@ -58,6 +65,8 @@ async function setup() {
 
     return {
         http,
+        repo,
+        shipmentService,
         setOrderMock: (data) => { mockOrder = data; },
         getPatchedStatuses: () => patchedStatuses,
         close: () => {
@@ -67,49 +76,108 @@ async function setup() {
     };
 }
 
-test("création : génère un tracking number et initialise à PREPARING", async () => {
+test("REST création : génère un tracking number et initialise à PREPARING", async () => {
     const { http, close } = await setup();
-    
+
     const res = await http("POST", "/api/shipments", { orderId: "order-123" });
-    
+
     assert.equal(res.status, 201);
     assert.equal(res.body.status, "PREPARING");
     assert.equal(res.body.orderId, "order-123");
     assert.match(res.body.trackingNumber, /^MSOA-[A-F0-9]{12}$/);
     assert.equal(res.body.address.city, "Casa");
-    
+
     close();
 });
 
-test("création : refusée si la commande n'est pas PAID", async () => {
+test("REST création : refusée si la commande n'est pas PAID", async () => {
     const { http, setOrderMock, close } = await setup();
-    
-    // Simulate an unpaid order
+
     setOrderMock({ id: "order-999", userId: USER_ID, status: "PENDING_PAYMENT", customer: {} });
-    
+
     const res = await http("POST", "/api/shipments", { orderId: "order-999" });
-    
+
     assert.equal(res.status, 400);
     assert.match(res.body.message, /Cannot ship order/i);
-    
+
     close();
 });
 
-test("transition : SHIPPED synchronise le statut avec Orders", async () => {
+test("REST transition : SHIPPED synchronise le statut avec Orders", async () => {
     const { http, getPatchedStatuses, close } = await setup();
-    
+
     const created = await http("POST", "/api/shipments", { orderId: "order-123" });
     const shipmentId = created.body.id;
 
     const res = await http("PATCH", `/api/shipments/${shipmentId}/status`, { status: "SHIPPED" });
-    
+
     assert.equal(res.status, 200);
     assert.equal(res.body.status, "SHIPPED");
-    
-    // Ensure the external API call was made to the mock Orders service
-    const synced = getPatchedStatuses();
-    assert.equal(synced.length, 1);
-    assert.equal(synced[0], "SHIPPED");
-    
+    assert.deepEqual(getPatchedStatuses(), ["SHIPPED"]);
+
+    close();
+});
+
+test("RabbitMQ consumer : crée une expédition à partir d'un événement ShipmentRequested et ACK", async () => {
+    const { shipmentService, repo, http, close } = await setup();
+
+    const msg = Buffer.from(JSON.stringify({
+        messageId: "msg-001",
+        type: "ShipmentRequested",
+        orderId: "order-123"
+    }));
+
+    const decision = await handleShipmentMessage(msg, { shipmentService, logger: SILENT_LOGGER });
+    assert.equal(decision.action, "ack");
+    assert.equal(decision.result.created, true);
+
+    const saved = await repo.getByOrder("order-123");
+    assert.equal(saved.status, "PREPARING");
+    assert.equal(saved.city, "Casa");
+
+    // Verify frontend POST /api/shipments after RabbitMQ creation returns 200 idempotently
+    const restRes = await http("POST", "/api/shipments", { orderId: "order-123" });
+    assert.equal(restRes.status, 200);
+    assert.equal(restRes.body.id, saved.id);
+
+    close();
+});
+
+test("RabbitMQ consumer : idempotent lors d'une redelivery (même orderId)", async () => {
+    const { shipmentService, repo, close } = await setup();
+
+    const msg = Buffer.from(JSON.stringify({
+        messageId: "msg-002",
+        type: "ShipmentRequested",
+        orderId: 102,
+        address: "Casablanca, Morocco"
+    }));
+
+    const first = await handleShipmentMessage(msg, { shipmentService, logger: SILENT_LOGGER });
+    const second = await handleShipmentMessage(msg, { shipmentService, logger: SILENT_LOGGER });
+
+    assert.equal(first.action, "ack");
+    assert.equal(first.result.created, true);
+    assert.equal(second.action, "ack");
+    assert.equal(second.result.created, false);
+    assert.equal(second.result.skipped, "ALREADY_EXISTS");
+
+    const all = await repo.getAll();
+    assert.equal(all.length, 1);
+
+    close();
+});
+
+test("RabbitMQ consumer : rejette sans requeue un JSON invalide", async () => {
+    const { shipmentService, close } = await setup();
+
+    const decision = await handleShipmentMessage(Buffer.from("{bad-json"), {
+        shipmentService,
+        logger: SILENT_LOGGER
+    });
+
+    assert.equal(decision.action, "nack");
+    assert.equal(decision.requeue, false);
+
     close();
 });
