@@ -23,5 +23,16 @@
   },
   "devDependencies": {
     "nodemon": "^3.1.14"
-  }
+  },
+  "directories": {
+    "test": "test"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mohamedassab1-etu-lgtm/MSOA-E-com-8-shipping.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mohamedassab1-etu-lgtm/MSOA-E-com-8-shipping/issues"
+  },
+  "homepage": "https://github.com/mohamedassab1-etu-lgtm/MSOA-E-com-8-shipping#readme"
 }

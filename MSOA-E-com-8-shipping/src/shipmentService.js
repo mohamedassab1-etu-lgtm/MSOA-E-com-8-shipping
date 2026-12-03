@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { HttpError } = require('./errors');
 const config = require('./config');
+const { createRegistryClient } = require('./registryClient');
 
 const isUniqueConstraint = (e) =>
     Boolean(e && e.code === 'SQLITE_CONSTRAINT' && /UNIQUE/i.test(e.message || ''));
@@ -35,7 +36,7 @@ function normalizeAddress(rawAddress) {
     return null;
 }
 
-function createShipmentService({ repo }) {
+function createShipmentService({ repo, registryClient = createRegistryClient() }) {
     async function requestJson(url, { method = 'GET', headers = {}, body } = {}) {
         let res;
         try {
@@ -53,9 +54,24 @@ function createShipmentService({ repo }) {
         return { ok: res.ok, status: res.status, data };
     }
 
+    async function getOrdersUrl() {
+        return registryClient.getServiceUrl('orders-service', config.ordersUrl);
+    }
+
     async function fetchOrder(orderId, authHeader) {
+        const ordersUrl = await getOrdersUrl();
         const headers = authHeader ? { Authorization: authHeader } : {};
-        return requestJson(`${config.ordersUrl}/api/orders/${encodeURIComponent(orderId)}`, { headers });
+        return requestJson(`${ordersUrl}/api/orders/${encodeURIComponent(orderId)}`, { headers });
+    }
+
+    async function updateOrderStatus(orderId, status, authHeader) {
+        const ordersUrl = await getOrdersUrl();
+        const headers = authHeader ? { Authorization: authHeader } : {};
+        return requestJson(`${ordersUrl}/api/orders/${encodeURIComponent(orderId)}/status`, {
+            method: 'PATCH',
+            headers,
+            body: { status }
+        });
     }
 
     /**
@@ -159,6 +175,7 @@ function createShipmentService({ repo }) {
     return {
         requestJson,
         fetchOrder,
+        updateOrderStatus,
         createShipment,
         processShipmentRequest,
         formatShipment

@@ -7,6 +7,7 @@ const jwt = require("jsonwebtoken");
 const config = require("../src/config");
 config.jwtSecret = "test-secret-key-that-is-at-least-32-chars-long!";
 config.allowedOrigins = ["http://localhost:5173"];
+config.registry.enabled = false;
 
 const { initDatabase } = require("../src/db");
 const { createShippingRepository } = require("../src/shippingRepository");

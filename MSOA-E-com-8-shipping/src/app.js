@@ -8,7 +8,7 @@ const { createShipmentService } = require('./shipmentService');
 
 function createApp({ repo, shipmentService: providedService, consumer } = {}) {
     const shipmentService = providedService || createShipmentService({ repo });
-    const { requestJson, fetchOrder, createShipment, formatShipment } = shipmentService;
+    const { fetchOrder, updateOrderStatus, createShipment, formatShipment } = shipmentService;
 
     const app = express();
     app.use(helmet());
@@ -123,13 +123,9 @@ function createApp({ repo, shipmentService: providedService, consumer } = {}) {
         if (SYNCED_TO_ORDER.includes(status)) {
             let sync;
             try {
-                sync = await requestJson(`${config.ordersUrl}/api/orders/${encodeURIComponent(shipment.order_id)}/status`, {
-                    method: 'PATCH',
-                    headers: { Authorization: req.headers.authorization },
-                    body: { status }
-                });
-            } catch (_) {
-                sync = { ok: false, status: 502 };
+                sync = await updateOrderStatus(shipment.order_id, status, req.headers.authorization);
+            } catch (err) {
+                sync = { ok: false, status: err.status || 502 };
             }
 
             if (!sync.ok) {

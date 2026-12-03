@@ -4,15 +4,24 @@ const path = require('path');
 const ALLOWED_ORIGINS = (process.env.FRONTEND_ORIGIN || 'http://localhost:5173,http://127.0.0.1:5173')
     .split(',').map(s => s.trim()).filter(Boolean);
 
+const port = Number(process.env.PORT) || 8086;
+
 module.exports = {
     serviceName: 'shipping',
-    port: Number(process.env.PORT) || 8086,
+    port,
     host: process.env.HOST || '0.0.0.0',
+    publicUrl: process.env.PUBLIC_URL || `http://127.0.0.1:${port}`,
     jwtSecret: process.env.JWT_SECRET,
-    ordersUrl: process.env.ORDERS_URL || 'http://localhost:8084',
+    ordersUrl: process.env.ORDERS_URL || 'http://127.0.0.1:8084',
     requestTimeoutMs: 5000,
     allowedOrigins: ALLOWED_ORIGINS,
     dbPath: path.resolve(__dirname, '..', 'shipping.db'),
+    registry: {
+        enabled: process.env.REGISTRY_ENABLED !== 'false',
+        url: process.env.REGISTRY_URL || 'http://127.0.0.1:8080',
+        serviceName: process.env.REGISTRY_SERVICE_NAME || 'shipping-service',
+        retryMs: Number(process.env.REGISTRY_RETRY_MS) || 5000
+    },
     rabbitmq: {
         enabled: process.env.RABBITMQ_ENABLED !== 'false',
         url: process.env.RABBITMQ_URL || 'amqp://guest:guest@localhost:5672',
