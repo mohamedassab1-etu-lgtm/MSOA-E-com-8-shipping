@@ -1,0 +1,12 @@
+node_modules/
+test/
+scripts/
+data/
+.env
+.git/
+.gitignore
+CONTRACT.md
+*.log
+shipping.db
+shipping.db-shm
+shipping.db-wal

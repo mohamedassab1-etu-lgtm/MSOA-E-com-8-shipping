@@ -1,22 +1,28 @@
 const sqlite3 = require('sqlite3').verbose();
+const fs = require('fs');
+const path = require('path');
 
 function initDatabase(dbPath) {
+    if (dbPath !== ':memory:') {
+        fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
+    }
+
     const db = new sqlite3.Database(dbPath, (err) => {
         if (err) console.error(`[Shipping] Database error: ${err.message}`);
         else console.log('[Shipping] Connected to shipping.db');
     });
 
-    const run = (sql, params = []) => new Promise((resolve, reject) => { 
-        db.run(sql, params, function (err) { if (err) reject(err); else resolve(this); }); 
+    const run = (sql, params = []) => new Promise((resolve, reject) => {
+        db.run(sql, params, function (err) { if (err) reject(err); else resolve(this); });
     });
-    const get = (sql, params = []) => new Promise((resolve, reject) => { 
-        db.get(sql, params, (err, row) => { if (err) reject(err); else resolve(row); }); 
+    const get = (sql, params = []) => new Promise((resolve, reject) => {
+        db.get(sql, params, (err, row) => { if (err) reject(err); else resolve(row); });
     });
-    const all = (sql, params = []) => new Promise((resolve, reject) => { 
-        db.all(sql, params, (err, rows) => { if (err) reject(err); else resolve(rows); }); 
+    const all = (sql, params = []) => new Promise((resolve, reject) => {
+        db.all(sql, params, (err, rows) => { if (err) reject(err); else resolve(rows); });
     });
-    const exec = (sql) => new Promise((resolve, reject) => { 
-        db.exec(sql, (err) => { if (err) reject(err); else resolve(); }); 
+    const exec = (sql) => new Promise((resolve, reject) => {
+        db.exec(sql, (err) => { if (err) reject(err); else resolve(); });
     });
 
     async function ensureColumn(table, column, ddl) {

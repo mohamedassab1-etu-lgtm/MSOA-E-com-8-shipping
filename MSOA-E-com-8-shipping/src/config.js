@@ -15,7 +15,7 @@ module.exports = {
     ordersUrl: process.env.ORDERS_URL || 'http://127.0.0.1:8084',
     requestTimeoutMs: 5000,
     allowedOrigins: ALLOWED_ORIGINS,
-    dbPath: path.resolve(__dirname, '..', 'shipping.db'),
+    dbPath: process.env.DB_PATH || path.resolve(__dirname, '..', 'data', 'shipping.db'),
     registry: {
         enabled: process.env.REGISTRY_ENABLED !== 'false',
         url: process.env.REGISTRY_URL || 'http://127.0.0.1:8080',
