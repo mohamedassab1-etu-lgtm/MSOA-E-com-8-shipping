@@ -5,6 +5,7 @@
   "main": "src/server.js",
   "scripts": {
     "dev": "nodemon src/server.js",
+    "build": "esbuild src/server.js --bundle --platform=node --packages=external --outfile=dist/server.js",
     "start": "node src/server.js",
     "test": "node --test"
   },
@@ -22,6 +23,7 @@
     "sqlite3": "^6.0.1"
   },
   "devDependencies": {
+    "esbuild": "^0.28.2",
     "nodemon": "^3.1.14"
   },
   "directories": {
