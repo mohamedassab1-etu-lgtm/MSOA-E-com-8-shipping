@@ -1,0 +1,210 @@
+services:
+  # ==========================================
+  # INFRASTRUCTURE: GATEWAY, RABBITMQ, KAFKA
+  # ==========================================
+  api-gateway:
+    image: mrmohamedassab/msoa-api-gateway:1.0
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: "8080"
+      FRONTEND_ORIGIN: http://localhost:5173
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports:
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  kafka:
+    image: apache/kafka:3.9.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ==========================================
+  # 6 CORE MICROSERVICES
+  # ==========================================
+  auth-service:
+    image: mrmohamedassab/msoa-auth-service:1.0
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    environment:
+      PORT: "8081"
+      JWT_SECRET: ad43db4120d321f201527ffc71a66d9741756afa8b69fc8dab4ec784ff92287b
+      FRONTEND_URL: http://localhost:5173
+      DB_FILE: /app/data/auth.db
+      GATEWAY_URL: http://api-gateway:8080
+      SERVICE_NAME: auth-service
+      SERVICE_ADDRESS: http://auth-service:8081
+      KAFKA_ENABLED: "true"
+      KAFKA_BROKER: kafka:9092
+      KAFKA_TOPIC: users
+    volumes:
+      - auth_data:/app/data
+
+  catalog-service:
+    image: mrmohamedassab/msoa-catalog-service:1.0
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    environment:
+      SERVER_PORT: "8082"
+      CORS_ALLOWED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      CATALOG_KAFKA_ENABLED: "true"
+      CATALOG_REGISTRY_ENABLED: "true"
+      CATALOG_REGISTRY_GATEWAY_URL: http://api-gateway:8080
+      CATALOG_REGISTRY_SERVICE_NAME: catalog-service
+      CATALOG_REGISTRY_SERVICE_ADDRESS: http://catalog-service:8082
+    volumes:
+      - catalog_data:/app/data
+
+  inventory-service:
+    image: mrmohamedassab/msoa-inventory-service:1.0
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    environment:
+      PORT: "8083"
+      GRPC_PORT: "50051"
+      FRONTEND_URL: http://localhost:5173
+      ORDERS_SERVICE_URL: http://orders-service:8084
+      CATALOG_SERVICE_URL: http://api-gateway:8080
+      REGISTRY_URL: http://api-gateway:8080
+      SERVICE_NAME: inventory-service
+      SERVICE_ADDRESS: http://inventory-service:8083
+    volumes:
+      - inventory_data:/app/db
+
+  orders-service:
+    image: mrmohamedassab/msoa-orders-service:1.0
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+      inventory-service:
+        condition: service_started
+    environment:
+      PORT: "8084"
+      HOST: 0.0.0.0
+      DB_PATH: /app/data/orders.db
+      FRONTEND_ORIGIN: http://localhost:5173
+      CATALOG_MODE: rest
+      INVENTORY_MODE: grpc
+      SHIPPING_MODE: rest
+      INVENTORY_GRPC_ADDRESS: inventory-service:50051
+      INVENTORY_GRPC_TIMEOUT_MS: "3000"
+      REGISTRY_ENABLED: "true"
+      REGISTRY_URL: http://api-gateway:8080
+      REGISTRY_SERVICE_NAME: orders-service
+      PUBLIC_URL: http://orders-service:8084
+    volumes:
+      - orders_data:/app/data
+
+  payments-service:
+    image: hassan514saissi/payments-service:1.0
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:sqlite:/opt/payara/data/payments.db
+      FRONTEND_URL: http://localhost:5173
+      ORDERS_SERVICE_URL: http://api-gateway:8080/api/orders
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USERNAME: guest
+      RABBITMQ_PASSWORD: guest
+      GATEWAY_URL: http://api-gateway:8080
+      SERVICE_NAME: payments-service
+      SERVICE_ADDRESS: http://payments-service:8085
+    volumes:
+      - payments_data:/opt/payara/data
+
+  shipping-service:
+    image: mrmohamedassab/msoa-shipping-service:1.0
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8086"
+      DB_PATH: /app/data/shipping.db
+      JWT_SECRET: ad43db4120d321f201527ffc71a66d9741756afa8b69fc8dab4ec784ff92287b
+      FRONTEND_ORIGIN: http://localhost:5173,http://127.0.0.1:5173
+      ORDERS_URL: http://orders-service:8084
+      REGISTRY_ENABLED: "true"
+      REGISTRY_URL: http://api-gateway:8080
+      REGISTRY_SERVICE_NAME: shipping-service
+      PUBLIC_URL: http://shipping-service:8086
+      RABBITMQ_ENABLED: "true"
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      RABBITMQ_QUEUE: shipping_requests
+    volumes:
+      - shipping_data:/app/data
+
+  # ==========================================
+  # ANALYTICS & FRONTEND
+  # ==========================================
+  analytics-consumer:
+    image: mrmohamedassab/msoa-analytics:1.0
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: on-failure
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+
+  frontend:
+    image: mrmohamedassab/msoa-frontend:1.0
+    depends_on:
+      - api-gateway
+    ports:
+      - "5173:80"
+
+volumes:
+  auth_data:
+  catalog_data:
+  inventory_data:
+  orders_data:
+  payments_data:
+  shipping_data:
+  rabbitmq_data:
+  kafka_data:
