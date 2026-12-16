@@ -1,0 +1,118 @@
+=====================================================================
+ LAB 7 - SHIPPING SERVICE - all commands, in order (PowerShell)
+ Run everything from the folder MSOA-E-com-8-shipping
+=====================================================================
+
+---------- 0. Check the cluster ----------
+kubectl config use-context docker-desktop
+kubectl cluster-info
+kubectl get nodes
+
+---------- Q4a. Apply the configuration ----------
+kubectl apply -f k8s/deployment.yaml
+kubectl apply -f k8s/service.yaml
+
+---------- Q4b. List Deployments, Pods, Services ----------
+kubectl get deployments
+kubectl get pods
+kubectl get services
+kubectl get deployments,pods,services -l app=shipping-service
+
+---------- Q4c. Desired replicas vs running Pods ----------
+kubectl rollout status deployment/shipping-deployment
+kubectl get deployment shipping-deployment
+kubectl get deployment shipping-deployment -o jsonpath="{.spec.replicas} desired / {.status.readyReplicas} ready{'\n'}"
+kubectl get pods -l app=shipping-service -o wide
+kubectl logs -l app=shipping-service --tail=5
+
+---------- Q4d. Test the REST endpoints with port-forward ----------
+terminal 1 (leave it open):
+kubectl port-forward svc/shipping-service 8086:8086
+
+terminal 2:
+Invoke-RestMethod http://localhost:8086/health
+
+# Get a test JWT signed with the same JWT_SECRET (runs inside a shipping Pod)
+$token = kubectl exec deploy/shipping-deployment -- node -e "console.log(require('jsonwebtoken').sign({sub:'user-1',email:'demo@msoa.shop',role:'ADMIN'},process.env.JWT_SECRET,{expiresIn:'2h'}))"
+$headers = @{ Authorization = "Bearer $token" }
+
+Invoke-RestMethod http://localhost:8086/api/shipments -Headers $headers
+# expected: empty list (new Pod, empty SQLite DB)
+
+try { Invoke-RestMethod http://localhost:8086/api/shipments/order/ord-unknown -Headers $headers } catch { $_.Exception.Response.StatusCode }
+# expected: NotFound (404)
+
+try { Invoke-RestMethod http://localhost:8086/api/shipments } catch { $_.Exception.Response.StatusCode }
+# expected: Unauthorized (401) - no token
+
+Stop the port-forward in terminal 1 with Ctrl+C.
+
+---------- Q6a. Pod IPs for the NGINX upstream ----------
+kubectl get pods -l app=shipping-service -o wide
+kubectl get pods -l app=shipping-service -o jsonpath="{range .items[*]}{.metadata.name}{'  '}{.status.podIP}{'\n'}{end}"
+# Put the 3 IPs in k8s/nginx/nginx.conf instead of POD_IP_1, POD_IP_2, POD_IP_3
+
+---------- Q6b/c. Deploy NGINX ----------
+kubectl create configmap shipping-nginx-config --from-file=nginx.conf=k8s/nginx/nginx.conf
+kubectl apply -f k8s/nginx/nginx-deployment.yaml
+kubectl apply -f k8s/nginx/nginx-service.yaml
+kubectl rollout status deployment/shipping-nginx
+kubectl get deployments,pods,services -l app=shipping-nginx
+kubectl logs deploy/shipping-nginx
+
+---------- Q6d. Check the weighted distribution ----------
+Invoke-RestMethod http://localhost:30086/nginx-health
+Invoke-RestMethod http://localhost:30086/health
+
+$results = 1..60 | ForEach-Object {
+    $r = Invoke-WebRequest -Uri http://localhost:30086/health -UseBasicParsing
+    "$($r.Headers['X-Upstream'])"
+}
+$results | Group-Object | Sort-Object Count | Format-Table Name, Count -AutoSize
+# expected: 10 / 20 / 30 (weights 1 / 2 / 3)
+
+kubectl logs deploy/shipping-nginx --tail=60
+
+If localhost:30086 does not answer, use a port-forward instead:
+terminal 1: kubectl port-forward svc/shipping-nginx 8090:80
+terminal 2: same tests with http://localhost:8090
+
+---------- Q7a. Desired state vs actual state ----------
+kubectl get deployment shipping-deployment
+kubectl describe deployment shipping-deployment
+kubectl get replicaset -l app=shipping-service
+
+---------- Q7b/c/d. Delete one Pod and observe ----------
+terminal 1 (leave it open):
+kubectl get pods -l app=shipping-service -o wide --watch
+
+terminal 2:
+kubectl get pods -l app=shipping-service -o wide
+kubectl delete pod <NAME-OF-ONE-SHIPPING-POD>
+kubectl get pods -l app=shipping-service -o wide
+kubectl get deployment shipping-deployment
+kubectl describe replicaset -l app=shipping-service
+kubectl get events --sort-by=.lastTimestamp | Select-Object -Last 15
+
+---------- Q7e. Test NGINX again ----------
+$results = 1..60 | ForEach-Object {
+    $r = Invoke-WebRequest -Uri http://localhost:30086/health -UseBasicParsing
+    "$($r.Headers['X-Upstream'])"
+}
+$results | Group-Object | Sort-Object Count | Format-Table Name, Count -AutoSize
+kubectl logs deploy/shipping-nginx --tail=30
+# expected: only 2 IPs answer, the new Pod never receives traffic
+
+---------- Q7e. Quick manual fix (to show the problem) ----------
+# 1. put the new Pod IP in k8s/nginx/nginx.conf
+kubectl create configmap shipping-nginx-config --from-file=nginx.conf=k8s/nginx/nginx.conf --dry-run=client -o yaml | kubectl apply -f -
+kubectl rollout restart deployment/shipping-nginx
+kubectl rollout status deployment/shipping-nginx
+# 2. re-run the 60-request test: 10 / 20 / 30 again
+
+---------- Clean-up (only at the very end) ----------
+kubectl delete -f k8s/nginx/nginx-service.yaml
+kubectl delete -f k8s/nginx/nginx-deployment.yaml
+kubectl delete configmap shipping-nginx-config
+kubectl delete -f k8s/service.yaml
+kubectl delete -f k8s/deployment.yaml

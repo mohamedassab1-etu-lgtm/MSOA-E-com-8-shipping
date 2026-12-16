@@ -1,0 +1,55 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shipping-deployment
+  labels:
+    app: shipping-service
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: shipping-service
+  template:
+    metadata:
+      labels:
+        app: shipping-service
+    spec:
+      containers:
+        - name: shipping-service
+          image: mrmohamedassab/msoa-shipping-service:1.0
+          ports:
+            - containerPort: 8086
+          env:
+            - name: HOST
+              value: "0.0.0.0"
+            - name: PORT
+              value: "8086"
+            - name: DB_PATH
+              value: "/app/data/shipping.db"
+            - name: JWT_SECRET
+              value: "ad43db4120d321f201527ffc71a66d9741756afa8b69fc8dab4ec784ff92287b"
+            - name: FRONTEND_ORIGIN
+              value: "http://localhost:5173,http://127.0.0.1:5173"
+            - name: ORDERS_URL
+              value: "http://orders-service:8084"
+            - name: REGISTRY_ENABLED
+              value: "false"
+            - name: REGISTRY_URL
+              value: "http://api-gateway:8080"
+            - name: REGISTRY_SERVICE_NAME
+              value: "shipping-service"
+            - name: PUBLIC_URL
+              value: "http://shipping-service:8086"
+            - name: RABBITMQ_ENABLED
+              value: "false"
+            - name: RABBITMQ_URL
+              value: "amqp://guest:guest@rabbitmq:5672"
+            - name: RABBITMQ_QUEUE
+              value: "shipping_requests"
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "250m"
+              memory: "256Mi"
