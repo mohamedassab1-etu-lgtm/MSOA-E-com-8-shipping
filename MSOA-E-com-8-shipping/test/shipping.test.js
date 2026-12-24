@@ -9,8 +9,7 @@ config.jwtSecret = "test-secret-key-that-is-at-least-32-chars-long!";
 config.allowedOrigins = ["http://localhost:5173"];
 config.registry.enabled = false;
 
-const { initDatabase } = require("../src/db");
-const { createShippingRepository } = require("../src/shippingRepository");
+const { createInMemoryRepository } = require("./inMemoryRepository");
 const { createShipmentService } = require("../src/shipmentService");
 const { handleShipmentMessage } = require("../src/rabbitmqConsumer");
 const { createApp } = require("../src/app");
@@ -45,9 +44,7 @@ async function setup() {
     const ordersServer = mockOrdersApp.listen(0);
     config.ordersUrl = `http://127.0.0.1:${ordersServer.address().port}`;
 
-    const db = initDatabase(":memory:");
-    await db.initDb();
-    const repo = createShippingRepository(db);
+    const repo = createInMemoryRepository();
     const shipmentService = createShipmentService({ repo });
     const app = createApp({ repo, shipmentService });
     const server = app.listen(0);

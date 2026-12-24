@@ -51,6 +51,23 @@ services:
       timeout: 5s
       retries: 10
 
+  # =========================================================
+  # DATABASES: POSTGRESQL, MONGODB, CASSANDRA, COACKROACHDB
+  # =========================================================
+  shipping-cassandra:
+    image: cassandra:5.0
+    environment:
+      CASSANDRA_CLUSTER_NAME: msoa-shipping
+      MAX_HEAP_SIZE: 512M
+      HEAP_NEWSIZE: 128M
+    volumes:
+      - shipping_cassandra_data:/var/lib/cassandra
+    healthcheck:
+      test: ["CMD-SHELL", "cqlsh -e 'DESCRIBE KEYSPACES' > /dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+
   # ==========================================
   # 6 CORE MICROSERVICES
   # ==========================================
@@ -157,16 +174,17 @@ services:
       - payments_data:/opt/payara/data
 
   shipping-service:
-    image: mrmohamedassab/msoa-shipping-service:1.0
+    image: mrmohamedassab/msoa-shipping-service:2.0
     depends_on:
       api-gateway:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      shipping-cassandra:
+        condition: service_healthy
     environment:
       HOST: 0.0.0.0
       PORT: "8086"
-      DB_PATH: /app/data/shipping.db
       JWT_SECRET: ad43db4120d321f201527ffc71a66d9741756afa8b69fc8dab4ec784ff92287b
       FRONTEND_ORIGIN: http://localhost:5173,http://127.0.0.1:5173
       ORDERS_URL: http://orders-service:8084
@@ -177,8 +195,11 @@ services:
       RABBITMQ_ENABLED: "true"
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
       RABBITMQ_QUEUE: shipping_requests
-    volumes:
-      - shipping_data:/app/data
+      CASSANDRA_CONTACT_POINTS: shipping-cassandra:9042
+      CASSANDRA_LOCAL_DC: datacenter1
+      CASSANDRA_KEYSPACE: msoa_shipping
+      KAFKA_ENABLED: "true"
+      KAFKA_BROKERS: kafka:9092
 
   # ==========================================
   # ANALYTICS & FRONTEND
@@ -198,6 +219,6 @@ volumes:
   inventory_data:
   orders_data:
   payments_data:
-  shipping_data:
+  shipping_cassandra_data:
   rabbitmq_data:
   kafka_data:

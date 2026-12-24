@@ -7,15 +7,16 @@ if (!config.jwtSecret || config.jwtSecret.length < 32) {
 
 const { initDatabase } = require('./db');
 const { createShippingRepository } = require('./shippingRepository');
+const { createEventPublisher } = require('./eventPublisher');
 const { createRegistryClient } = require('./registryClient');
 const { createShipmentService } = require('./shipmentService');
 const { createRabbitMQConsumer } = require('./rabbitmqConsumer');
 const { createApp } = require('./app');
 
-const db = initDatabase(config.dbPath);
-
-db.initDb().then(async () => {
-    const repo = createShippingRepository(db);
+async function main() {
+    const db = await initDatabase(config.cassandra);
+    const events = createEventPublisher();
+    const repo = createShippingRepository(db, { events });
     const registryClient = createRegistryClient();
     const shipmentService = createShipmentService({ repo, registryClient });
     const consumer = createRabbitMQConsumer({ shipmentService });
@@ -32,12 +33,18 @@ db.initDb().then(async () => {
         console.log(`[Shipping] Received ${signal}, shutting down...`);
         registryClient.stop();
         await consumer.stop();
-        server.close(() => process.exit(0));
+        server.close(async () => {
+            await events.disconnect();
+            await db.shutdown().catch(() => {});
+            process.exit(0);
+        });
     };
 
     process.on('SIGINT', () => shutdown('SIGINT'));
     process.on('SIGTERM', () => shutdown('SIGTERM'));
-}).catch(err => {
+}
+
+main().catch((err) => {
     console.error('[Shipping] Startup failed:', err);
     process.exit(1);
 });

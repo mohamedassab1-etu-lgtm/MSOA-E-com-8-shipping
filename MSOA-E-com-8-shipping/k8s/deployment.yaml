@@ -16,7 +16,7 @@ spec:
     spec:
       containers:
         - name: shipping-service
-          image: mrmohamedassab/msoa-shipping-service:1.0
+          image: mrmohamedassab/msoa-shipping-service:2.0
           ports:
             - containerPort: 8086
           env:
@@ -24,8 +24,6 @@ spec:
               value: "0.0.0.0"
             - name: PORT
               value: "8086"
-            - name: DB_PATH
-              value: "/app/data/shipping.db"
             - name: JWT_SECRET
               value: "ad43db4120d321f201527ffc71a66d9741756afa8b69fc8dab4ec784ff92287b"
             - name: FRONTEND_ORIGIN
@@ -46,6 +44,14 @@ spec:
               value: "amqp://guest:guest@rabbitmq:5672"
             - name: RABBITMQ_QUEUE
               value: "shipping_requests"
+            - name: CASSANDRA_CONTACT_POINTS
+              value: "host.docker.internal:9042"
+            - name: CASSANDRA_LOCAL_DC
+              value: "datacenter1"
+            - name: CASSANDRA_KEYSPACE
+              value: "msoa_shipping"
+            - name: KAFKA_ENABLED
+              value: "false"
           resources:
             requests:
               cpu: "100m"

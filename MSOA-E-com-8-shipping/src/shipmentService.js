@@ -3,8 +3,7 @@ const { HttpError } = require('./errors');
 const config = require('./config');
 const { createRegistryClient } = require('./registryClient');
 
-const isUniqueConstraint = (e) =>
-    Boolean(e && e.code === 'SQLITE_CONSTRAINT' && /UNIQUE/i.test(e.message || ''));
+const isUniqueConstraint = (e) => Boolean(e && e.code === 'DUPLICATE_ORDER');
 
 function formatShipment(row) {
     return {

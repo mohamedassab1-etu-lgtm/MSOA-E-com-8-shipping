@@ -1,57 +1,83 @@
-const sqlite3 = require('sqlite3').verbose();
-const fs = require('fs');
-const path = require('path');
+const cassandra = require('cassandra-driver');
+const config = require('./config');
 
-function initDatabase(dbPath) {
-    if (dbPath !== ':memory:') {
-        fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
+const { consistencies } = cassandra.types;
+const KEYSPACE_PATTERN = /^[a-zA-Z][a-zA-Z0-9_]{0,47}$/;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function buildClient(cfg) {
+    return new cassandra.Client({
+        contactPoints: cfg.contactPoints,
+        localDataCenter: cfg.localDataCenter,
+        credentials: cfg.username ? { username: cfg.username, password: cfg.password } : undefined,
+        queryOptions: {
+            prepare: true,
+            consistency: consistencies.localQuorum,
+            serialConsistency: consistencies.localSerial
+        }
+    });
+}
+
+async function connectWithRetry(cfg, logger) {
+    for (let attempt = 1; ; attempt++) {
+        const client = buildClient(cfg);
+        try {
+            await client.connect();
+            logger.log(`[Shipping][Cassandra] Connected to ${cfg.contactPoints.join(', ')} (dc: ${cfg.localDataCenter})`);
+            return client;
+        } catch (err) {
+            await client.shutdown().catch(() => {});
+            if (attempt >= cfg.connectRetries) throw err;
+            logger.warn(`[Shipping][Cassandra] Not reachable (${err.message}). Retry ${attempt}/${cfg.connectRetries} in ${cfg.connectRetryMs}ms...`);
+            await sleep(cfg.connectRetryMs);
+        }
     }
+}
 
-    const db = new sqlite3.Database(dbPath, (err) => {
-        if (err) console.error(`[Shipping] Database error: ${err.message}`);
-        else console.log('[Shipping] Connected to shipping.db');
-    });
+function schemaStatements(keyspace, replicationFactor) {
+    return [
+        `CREATE KEYSPACE IF NOT EXISTS ${keyspace}
+            WITH replication = {'class': 'SimpleStrategy', 'replication_factor': ${replicationFactor}}`,
+        `CREATE TABLE IF NOT EXISTS ${keyspace}.shipments (
+            id text PRIMARY KEY,
+            order_id text,
+            user_id text,
+            recipient_name text,
+            address text,
+            city text,
+            tracking_number text,
+            status text,
+            created_at text,
+            updated_at text
+        )`,
+        `CREATE TABLE IF NOT EXISTS ${keyspace}.shipments_by_order (
+            order_id text PRIMARY KEY,
+            shipment_id text
+        )`,
+        `CREATE TABLE IF NOT EXISTS ${keyspace}.shipments_by_user (
+            user_id text,
+            created_at text,
+            shipment_id text,
+            PRIMARY KEY ((user_id), created_at, shipment_id)
+        ) WITH CLUSTERING ORDER BY (created_at DESC, shipment_id ASC)`
+    ];
+}
 
-    const run = (sql, params = []) => new Promise((resolve, reject) => {
-        db.run(sql, params, function (err) { if (err) reject(err); else resolve(this); });
-    });
-    const get = (sql, params = []) => new Promise((resolve, reject) => {
-        db.get(sql, params, (err, row) => { if (err) reject(err); else resolve(row); });
-    });
-    const all = (sql, params = []) => new Promise((resolve, reject) => {
-        db.all(sql, params, (err, rows) => { if (err) reject(err); else resolve(rows); });
-    });
-    const exec = (sql) => new Promise((resolve, reject) => {
-        db.exec(sql, (err) => { if (err) reject(err); else resolve(); });
-    });
-
-    async function ensureColumn(table, column, ddl) {
-        const cols = await all(`PRAGMA table_info(${table})`);
-        if (!cols.some(c => c.name === column)) await run(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+async function initDatabase(cfg = config.cassandra, logger = console) {
+    if (!KEYSPACE_PATTERN.test(cfg.keyspace)) {
+        throw new Error(`Invalid CASSANDRA_KEYSPACE "${cfg.keyspace}"`);
     }
-
-    async function initDb() {
-        await exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
-        await run(`CREATE TABLE IF NOT EXISTS shipments (
-            id TEXT PRIMARY KEY,
-            order_id TEXT NOT NULL,
-            recipient_name TEXT,
-            address TEXT,
-            city TEXT,
-            tracking_number TEXT NOT NULL,
-            status TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )`);
-        await ensureColumn('shipments', 'user_id', 'TEXT');
-        await run("CREATE INDEX IF NOT EXISTS idx_shipments_user ON shipments(user_id)");
-        await run("CREATE UNIQUE INDEX IF NOT EXISTS idx_shipments_order ON shipments(order_id)")
-            .catch(e => console.error('[Shipping] Could not create UNIQUE index on shipments.order_id:', e.message));
-        await run("CREATE UNIQUE INDEX IF NOT EXISTS idx_shipments_tracking ON shipments(tracking_number)")
-            .catch(e => console.error('[Shipping] Could not create UNIQUE index on shipments.tracking_number:', e.message));
+    const client = await connectWithRetry(cfg, logger);
+    for (const statement of schemaStatements(cfg.keyspace, cfg.replicationFactor)) {
+        await client.execute(statement, [], { prepare: false });
     }
-
-    return { run, get, all, initDb };
+    logger.log(`[Shipping][Cassandra] Keyspace "${cfg.keyspace}" and tables ready`);
+    return {
+        client,
+        keyspace: cfg.keyspace,
+        shutdown: () => client.shutdown()
+    };
 }
 
 module.exports = { initDatabase };
