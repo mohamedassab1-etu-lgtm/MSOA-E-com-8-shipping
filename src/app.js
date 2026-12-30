@@ -1,13 +1,14 @@
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
-const jwt = require('jsonwebtoken');
 const { HttpError } = require('./errors');
 const config = require('./config');
 const { createShipmentService } = require('./shipmentService');
 const { burnCpu } = require('./loadTest');
+const { createJwtAuth } = require('./jwtAuth');
 
-function createApp({ repo, shipmentService: providedService, consumer } = {}) {
+function createApp({ repo, shipmentService: providedService, consumer, auth } = {}) {
+    auth = auth || createJwtAuth({ audience: config.jwt.audience });
     const shipmentService = providedService || createShipmentService({ repo });
     const { fetchOrder, updateOrderStatus, createShipment, formatShipment } = shipmentService;
 
@@ -27,20 +28,8 @@ function createApp({ repo, shipmentService: providedService, consumer } = {}) {
     };
     const SYNCED_TO_ORDER = ['SHIPPED', 'DELIVERED'];
 
-    const authenticateUser = (req, res, next) => {
-        const [scheme, token] = (req.headers.authorization || '').split(' ');
-        if (scheme !== 'Bearer' || !token) return res.status(401).json({ message: 'Unauthorized' });
-        try {
-            const payload = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] });
-            // Support both Auth service's `sub` claim and test tokens using `id`
-            req.user = { ...payload, id: payload.id || payload.sub };
-            next();
-        } catch (_) {
-            res.status(401).json({ message: 'Invalid or expired token' });
-        }
-    };
-
-    const isAdmin = (req) => req.user && req.user.role === 'ADMIN';
+    const authenticateUser = auth.authenticate; // 401 if no / invalid / expired token
+    const isAdmin = auth.isAdmin; // true if req.user.role === 'ADMIN'
 
     async function canAccessShipment(req, shipment) {
         if (isAdmin(req)) return true;
@@ -81,7 +70,8 @@ function createApp({ repo, shipmentService: providedService, consumer } = {}) {
 
     app.get('/api/shipments/order/:orderId', authenticateUser, wrap(async (req, res) => {
         const row = await repo.getByOrder(req.params.orderId);
-        if (!row || !(await canAccessShipment(req, row))) throw new HttpError(404, 'Shipment not found');
+        if (!row) throw new HttpError(404, 'Shipment not found');
+        if (!(await canAccessShipment(req, row))) throw new HttpError(403, 'You are not allowed to access this shipment');
         res.json(formatShipment(row));
     }));
 
@@ -95,12 +85,13 @@ function createApp({ repo, shipmentService: providedService, consumer } = {}) {
         const existing = await repo.getByOrder(orderId);
         if (existing) {
             if (!(await canAccessShipment(req, existing))) {
-                throw new HttpError(409, 'Shipment already exists for this order');
+                throw new HttpError(403, 'You are not allowed to access this shipment');
             }
             return res.status(200).json(formatShipment(existing));
         }
 
         const orderRes = await fetchOrder(orderId, req.headers.authorization);
+        if (orderRes.status === 403) throw new HttpError(403, 'You are not allowed to access this order');
         if (!orderRes.ok) throw new HttpError(404, 'Order not found');
         const order = orderRes.data;
 
@@ -117,12 +108,14 @@ function createApp({ repo, shipmentService: providedService, consumer } = {}) {
         res.status(created ? 201 : 200).json(formatShipment(shipment));
     }));
 
-    app.patch('/api/shipments/:id/status', authenticateUser, wrap(async (req, res) => {
+    const adminOnly = auth.requireRole('ADMIN');
+
+    app.patch('/api/shipments/:id/status', authenticateUser, adminOnly, wrap(async (req, res) => {
         const { status } = req.body || {};
         const shipmentId = req.params.id;
 
         const shipment = await repo.getById(shipmentId);
-        if (!shipment || !(await canAccessShipment(req, shipment))) throw new HttpError(404, 'Shipment not found');
+        if (!shipment) throw new HttpError(404, 'Shipment not found');
         if (typeof status !== 'string' || !(TRANSITIONS[shipment.status] || []).includes(status)) {
             throw new HttpError(400, `Invalid transition: ${shipment.status} → ${status}`);
         }
@@ -153,7 +146,11 @@ function createApp({ repo, shipmentService: providedService, consumer } = {}) {
 
     app.use((req, res) => res.status(404).json({ message: 'Not found' }));
     app.use((err, req, res, next) => {
-        if (err instanceof HttpError) return res.status(err.status).json({ message: err.message });
+        if (err instanceof HttpError) {
+            const body = { message: err.message };
+            if (err.status === 403) body.error = 'forbidden';
+            return res.status(err.status).json(body);
+        }
         if (err.type === 'entity.parse.failed') return res.status(400).json({ message: 'Malformed JSON body.' });
         if (err.type === 'entity.too.large') return res.status(413).json({ message: 'Payload too large.' });
         console.error('[Shipping] Unhandled error:', err);

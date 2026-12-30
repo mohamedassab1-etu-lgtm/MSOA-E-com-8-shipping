@@ -1,11 +1,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const express = require("express");
-const jwt = require("jsonwebtoken");
+const { createJwtAuth } = require("../src/jwtAuth");
+const { publicKey, tokens } = require("./testKeys");
+
 
 // Override config before importing app/services
 const config = require("../src/config");
-config.jwtSecret = "test-secret-key-that-is-at-least-32-chars-long!";
 config.allowedOrigins = ["http://localhost:5173"];
 config.registry.enabled = false;
 
@@ -15,8 +16,9 @@ const { handleShipmentMessage } = require("../src/rabbitmqConsumer");
 const { createApp } = require("../src/app");
 
 const USER_ID = "user-1";
-const AUTH_HEADER = `Bearer ${jwt.sign({ sub: USER_ID, role: "CUSTOMER" }, config.jwtSecret)}`;
-const SILENT_LOGGER = { log: () => {}, warn: () => {}, error: () => {} };
+const AUTH_HEADER = `Bearer ${tokens.customer(USER_ID)}`;
+const ADMIN_HEADER = `Bearer ${tokens.admin("admin-1")}`;
+const SILENT_LOGGER = { log: () => { }, warn: () => { }, error: () => { } };
 
 async function setup() {
     const mockOrdersApp = express();
@@ -30,6 +32,8 @@ async function setup() {
     };
     let patchedStatuses = [];
 
+    
+    
     mockOrdersApp.get("/api/orders/:id", (req, res) => {
         if (!mockOrder || req.params.id !== mockOrder.id) {
             return res.status(404).json({ message: "Order not found." });
@@ -46,7 +50,8 @@ async function setup() {
 
     const repo = createInMemoryRepository();
     const shipmentService = createShipmentService({ repo });
-    const app = createApp({ repo, shipmentService });
+    const auth = createJwtAuth({ audience: "shipping-service", publicKey });
+    const app = createApp({ repo, shipmentService, auth });
     const server = app.listen(0);
 
     const baseUrl = `http://127.0.0.1:${server.address().port}`;
@@ -107,7 +112,8 @@ test("REST transition : SHIPPED synchronise le statut avec Orders", async () => 
     const created = await http("POST", "/api/shipments", { orderId: "order-123" });
     const shipmentId = created.body.id;
 
-    const res = await http("PATCH", `/api/shipments/${shipmentId}/status`, { status: "SHIPPED" });
+    const res = await http("PATCH", `/api/shipments/${shipmentId}/status`, { status: "SHIPPED" }, 
+        { Authorization: ADMIN_HEADER });
 
     assert.equal(res.status, 200);
     assert.equal(res.body.status, "SHIPPED");

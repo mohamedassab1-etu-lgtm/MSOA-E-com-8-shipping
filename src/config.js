@@ -12,7 +12,11 @@ module.exports = {
     port,
     host: process.env.HOST || '0.0.0.0',
     publicUrl: process.env.PUBLIC_URL || `http://127.0.0.1:${port}`,
-    jwtSecret: process.env.JWT_SECRET,
+    jwt: {
+        publicKeyPath: process.env.JWT_PUBLIC_KEY_PATH || '/etc/jwt/jwt-public.pem',
+        audience: process.env.JWT_AUDIENCE || 'shipping-service',
+        issuer: process.env.JWT_ISSUER || 'auth-service'
+    },
     ordersUrl: process.env.ORDERS_URL || 'http://127.0.0.1:8084',
     requestTimeoutMs: Number(process.env.REQUEST_TIMEOUT_MS) || 5000,
     allowedOrigins: ALLOWED_ORIGINS,
@@ -30,7 +34,7 @@ module.exports = {
         enabled: process.env.KAFKA_ENABLED === 'true',
         brokers: toList(process.env.KAFKA_BROKERS, 'localhost:9092'),
         topic: process.env.KAFKA_TOPIC || 'shipping-events',
-        clientId:  process.env.KAFKA_CLIENT_ID || 'shipping-service'
+        clientId: process.env.KAFKA_CLIENT_ID || 'shipping-service'
     },
     registry: {
         enabled: process.env.REGISTRY_ENABLED !== 'false',

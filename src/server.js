@@ -1,9 +1,13 @@
 const config = require('./config');
 
-if (!config.jwtSecret || config.jwtSecret.length < 32) {
-    console.error('[Shipping] JWT_SECRET missing or shorter than 32 characters. Refusing to start.');
+try {
+    require('fs').readFileSync(config.jwt.publicKeyPath, 'utf8');
+} catch (err) {
+    console.error(`[Shipping] JWT public key not readable at ${config.jwt.publicKeyPath}.`);
+    console.error('[Shipping] Refusing to start.');
     process.exit(1);
 }
+
 
 const { initDatabase } = require('./db');
 const { createShippingRepository } = require('./shippingRepository');
@@ -35,7 +39,7 @@ async function main() {
         await consumer.stop();
         server.close(async () => {
             await events.disconnect();
-            await db.shutdown().catch(() => {});
+            await db.shutdown().catch(() => { });
             process.exit(0);
         });
     };
