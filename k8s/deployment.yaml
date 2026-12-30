@@ -16,7 +16,7 @@ spec:
     spec:
       containers:
         - name: shipping-service
-          image: mrmohamedassab/msoa-shipping-service:2.1   # LAB9: new image with the load-test endpoint
+          image: mrmohamedassab/msoa-shipping-service:2.2   # LAB9: new image with the load-test endpoint
           ports:
             - containerPort: 8086
           env:
@@ -24,8 +24,10 @@ spec:
               value: "0.0.0.0"
             - name: PORT
               value: "8086"
-            - name: JWT_SECRET
-              value: "ad43db4120d321f201527ffc71a66d9741756afa8b69fc8dab4ec784ff92287b"
+            - name: JWT_PUBLIC_KEY_PATH
+              value: "/etc/jwt/jwt-public.pem"
+            - name: JWT_AUDIENCE
+              value: "shipping-service"
             - name: FRONTEND_ORIGIN
               value: "http://localhost:5173,http://127.0.0.1:5173"
             - name: ORDERS_URL
@@ -67,3 +69,11 @@ spec:
             limits:
               cpu: "500m"                      # LAB9: above 180m so the flash-sale load is not throttled
               memory: "256Mi"
+          volumeMounts:
+            - name: jwt-public-key # LAB9: public key from the ConfigMap
+              mountPath: /etc/jwt
+              readOnly: true
+      volumes:
+        - name: jwt-public-key
+          configMap:
+          name: jwt-public-key
