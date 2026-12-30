@@ -1,0 +1,76 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shipping-loadgen-script
+data:
+  loadgen.js: |
+    const http = require('http');
+    const RPS = Number(process.env.RPS) || 3;
+    const WORK_MS = Number(process.env.WORK_MS) || 40;
+    const TARGET = process.env.TARGET || 'http://shipping-service:8086';
+    const url = `${TARGET}/internal/load-test/cpu?ms=${WORK_MS}`;
+    let sent = 0, ok = 0, failed = 0, perPod = {};
+
+    setInterval(() => {
+      sent++;
+      // agent:false = new TCP connection per request, so the Service spreads requests over all Pods
+      const req = http.get(url, { agent: false, timeout: 5000 }, res => {
+        let body = '';
+        res.on('data', c => body += c);
+        res.on('end', () => {
+          if (res.statusCode !== 200) return failed++;
+          ok++;
+          try { const p = JSON.parse(body).pod; perPod[p] = (perPod[p] || 0) + 1; } catch (_) {}
+        });
+      });
+      req.on('timeout', () => req.destroy(new Error('timeout')));
+      req.on('error', () => failed++);
+    }, 1000 / RPS);
+
+    setInterval(() => {
+      console.log(`[loadgen] rps=${RPS} work=${WORK_MS}ms expected total CPU=${RPS * WORK_MS}m ` +
+                  `sent=${sent} ok=${ok} failed=${failed} last10s per pod=${JSON.stringify(perPod)}`);
+      perPod = {};
+    }, 10000);
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shipping-loadgen
+  labels:
+    app: shipping-loadgen
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: shipping-loadgen
+  template:
+    metadata:
+      labels:
+        app: shipping-loadgen
+    spec:
+      containers:
+        - name: loadgen
+          image: node:22-alpine
+          command: ["node", "/scripts/loadgen.js"]
+          env:
+            - name: TARGET
+              value: "http://shipping-service:8086"
+            - name: WORK_MS
+              value: "40"
+            - name: RPS
+              value: "3"
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "200m"
+              memory: "128Mi"
+          volumeMounts:
+            - name: script
+              mountPath: /scripts
+      volumes:
+        - name: script
+          configMap:
+            name: shipping-loadgen-script

@@ -38,6 +38,10 @@ module.exports = {
         serviceName: process.env.REGISTRY_SERVICE_NAME || 'shipping-service',
         retryMs: Number(process.env.REGISTRY_RETRY_MS) || 5000
     },
+    loadTest: {
+        enabled: process.env.LOAD_TEST_ENABLED === 'true',
+        maxWorkMs: Math.max(1, Number(process.env.LOAD_TEST_MAX_WORK_MS) || 200)
+    },
     rabbitmq: {
         enabled: process.env.RABBITMQ_ENABLED !== 'false',
         url: process.env.RABBITMQ_URL || 'amqp://guest:guest@localhost:5672',

@@ -5,6 +5,7 @@ const jwt = require('jsonwebtoken');
 const { HttpError } = require('./errors');
 const config = require('./config');
 const { createShipmentService } = require('./shipmentService');
+const { burnCpu } = require('./loadTest');
 
 function createApp({ repo, shipmentService: providedService, consumer } = {}) {
     const shipmentService = providedService || createShipmentService({ repo });
@@ -60,6 +61,18 @@ function createApp({ repo, shipmentService: providedService, consumer } = {}) {
         service: config.serviceName,
         rabbitmq: consumer ? (consumer.isConnected() ? 'connected' : 'disconnected') : 'disabled'
     }));
+
+    // LAB 9 - Problem 1: CPU load simulation (only when LOAD_TEST_ENABLED=true)
+    if (config.loadTest.enabled) {
+        app.get('/internal/load-test/cpu', (req, res) => {
+            const ms = Number(req.query.ms);
+            if (!Number.isFinite(ms) || ms <= 0 || ms > config.loadTest.maxWorkMs) {
+                return res.status(400).json({ message: `ms must be between 1 and ${config.loadTest.maxWorkMs}` });
+            }
+            const usedMs = burnCpu(ms);
+            res.json({ pod: process.env.HOSTNAME || 'local', cpuMs: Math.round(usedMs) });
+        });
+    }
 
     app.get('/api/shipments', authenticateUser, wrap(async (req, res) => {
         const rows = isAdmin(req) ? await repo.getAll() : await repo.getByUser(req.user.id);

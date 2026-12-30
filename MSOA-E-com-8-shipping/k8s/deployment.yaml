@@ -5,7 +5,7 @@ metadata:
   labels:
     app: shipping-service
 spec:
-  replicas: 3
+  replicas: 3                       # initial replicas (the HPA takes over after that)
   selector:
     matchLabels:
       app: shipping-service
@@ -16,7 +16,7 @@ spec:
     spec:
       containers:
         - name: shipping-service
-          image: mrmohamedassab/msoa-shipping-service:2.0
+          image: mrmohamedassab/msoa-shipping-service:2.1   # LAB9: new image with the load-test endpoint
           ports:
             - containerPort: 8086
           env:
@@ -52,10 +52,18 @@ spec:
               value: "msoa_shipping"
             - name: KAFKA_ENABLED
               value: "false"
+            - name: LOAD_TEST_ENABLED          # LAB9
+              value: "true"
+          readinessProbe:                      # LAB9: a Pod gets traffic only once it is ready
+            httpGet:
+              path: /health
+              port: 8086
+            initialDelaySeconds: 5
+            periodSeconds: 5
           resources:
             requests:
-              cpu: "100m"
+              cpu: "200m"                      # LAB9: 200m as in the lab (HPA % is computed on this)
               memory: "128Mi"
             limits:
-              cpu: "250m"
+              cpu: "500m"                      # LAB9: above 180m so the flash-sale load is not throttled
               memory: "256Mi"
