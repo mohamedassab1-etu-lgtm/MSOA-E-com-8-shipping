@@ -14,9 +14,11 @@ spec:
       labels:
         app: shipping-service
     spec:
+      securityContext:
+        fsGroup: 1000
       containers:
         - name: shipping-service
-          image: mrmohamedassab/msoa-shipping-service:2.2   # LAB9: new image with the load-test endpoint
+          image: mrmohamedassab/msoa-shipping-service:2.3   # LAB9: new image with the load-test endpoint
           ports:
             - containerPort: 8086
           env:
@@ -32,6 +34,12 @@ spec:
               value: "http://localhost:5173,http://127.0.0.1:5173"
             - name: ORDERS_URL
               value: "http://orders-service:8084"
+            - name: MTLS_ENABLED # LAB9 Problem 3
+              value: "true"
+            - name: MTLS_CERT_DIR
+              value: "/etc/mtls"
+            - name: ORDERS_MTLS_URL
+              value: "https://orders-service:8444"
             - name: REGISTRY_ENABLED
               value: "false"
             - name: REGISTRY_URL
@@ -73,7 +81,14 @@ spec:
             - name: jwt-public-key # LAB9: public key from the ConfigMap
               mountPath: /etc/jwt
               readOnly: true
+            - name: mtls
+              mountPath: /etc/mtls
+              readOnly: true
       volumes:
         - name: jwt-public-key
           configMap:
-          name: jwt-public-key
+            name: jwt-public-key
+        - name: mtls
+          secret:
+            secretName: mtls-shipping-service
+            defaultMode: 0440

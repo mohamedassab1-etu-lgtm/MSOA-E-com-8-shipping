@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { HttpError } = require('./errors');
 const config = require('./config');
 const { createRegistryClient } = require('./registryClient');
+const { readCerts, createMtlsClient } = require('./mtlsClient');
 
 const isUniqueConstraint = (e) => Boolean(e && e.code === 'DUPLICATE_ORDER');
 
@@ -35,7 +36,16 @@ function normalizeAddress(rawAddress) {
     return null;
 }
 
-function createShipmentService({ repo, registryClient = createRegistryClient() }) {
+function defaultMtlsClient() {
+    if (!config.mtls.enabled) return null;
+    return createMtlsClient({ ...readCerts(config.mtls.certDir), timeoutMs: config.requestTimeoutMs });
+}
+
+function createShipmentService({
+    repo,
+    registryClient = createRegistryClient(),
+    mtlsClient = defaultMtlsClient()
+}) {
     async function requestJson(url, { method = 'GET', headers = {}, body } = {}) {
         let res;
         try {
@@ -57,21 +67,27 @@ function createShipmentService({ repo, registryClient = createRegistryClient() }
         return registryClient.getServiceUrl('orders-service', config.ordersUrl);
     }
 
-    async function fetchOrder(orderId, authHeader) {
-        const ordersUrl = await getOrdersUrl();
+    async function ordersCall(subPath, authHeader, options = {}) {
         const headers = authHeader ? { Authorization: authHeader } : {};
-        return requestJson(`${ordersUrl}/api/orders/${encodeURIComponent(orderId)}`, { headers });
+        if (mtlsClient) {
+            const url = `${config.mtls.ordersUrl}/internal/orders${subPath}`;
+            return mtlsClient.requestJson(url, { ...options, headers });
+        }
+        const ordersUrl = await getOrdersUrl();
+        return requestJson(`${ordersUrl}/api/orders${subPath}`, { ...options, headers });
     }
 
+    async function fetchOrder(orderId, authHeader) {
+        return ordersCall(`/${encodeURIComponent(orderId)}`, authHeader);
+    }
+    
     async function updateOrderStatus(orderId, status, authHeader) {
-        const ordersUrl = await getOrdersUrl();
-        const headers = authHeader ? { Authorization: authHeader } : {};
-        return requestJson(`${ordersUrl}/api/orders/${encodeURIComponent(orderId)}/status`, {
+        return ordersCall(`/${encodeURIComponent(orderId)}/status`, authHeader, {
             method: 'PATCH',
-            headers,
             body: { status }
         });
     }
+
 
     /**
      * Creates a shipment in PREPARING status.

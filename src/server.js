@@ -23,6 +23,9 @@ async function main() {
     const repo = createShippingRepository(db, { events });
     const registryClient = createRegistryClient();
     const shipmentService = createShipmentService({ repo, registryClient });
+    if (config.mtls.enabled) {
+        console.log(`[Shipping] mTLS enabled: Orders called on ${config.mtls.ordersUrl}/internal/orders`);
+    }
     const consumer = createRabbitMQConsumer({ shipmentService });
     const app = createApp({ repo, shipmentService, consumer });
 

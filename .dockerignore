@@ -10,3 +10,9 @@ CONTRACT.md
 shipping.db
 shipping.db-shm
 shipping.db-wal
+
+shipping-service-from-auth/
+*.key
+*.crt
+test-tokens.json
+*.pem

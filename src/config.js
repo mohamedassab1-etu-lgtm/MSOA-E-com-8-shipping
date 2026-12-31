@@ -18,6 +18,11 @@ module.exports = {
         issuer: process.env.JWT_ISSUER || 'auth-service'
     },
     ordersUrl: process.env.ORDERS_URL || 'http://127.0.0.1:8084',
+    mtls: {
+        enabled: process.env.MTLS_ENABLED === 'true',
+        certDir: process.env.MTLS_CERT_DIR || '/etc/mtls',
+        ordersUrl: process.env.ORDERS_MTLS_URL || 'https://orders-service:8444'
+    },
     requestTimeoutMs: Number(process.env.REQUEST_TIMEOUT_MS) || 5000,
     allowedOrigins: ALLOWED_ORIGINS,
     cassandra: {
